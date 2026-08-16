@@ -5,7 +5,7 @@ from json import dumps
 from typing import Any
 
 from dotenv import load_dotenv
-from fastapi import Body, FastAPI, HTTPException
+from fastapi import Body, FastAPI, Header, HTTPException
 from fastapi.responses import Response
 from pydantic import EmailStr, TypeAdapter, ValidationError
 from supabase import create_client
@@ -90,3 +90,18 @@ async def sign_in(email: str = Body(...), password: str = Body(...)):
         "access_token": res.session.access_token,
         "refresh_token": res.session.refresh_token,
     }
+
+
+@app.get("/public/info")
+async def public_info():
+    return {"message": "Welcome stranger! This info is public."}
+
+
+@app.get("/protected/profile")
+async def protected_profile(authorization: str | None = Header(None)):
+    if not authorization:
+        raise HTTPException(status_code=401, detail="Access token required")
+
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        raise HTTPException(status_code=401, detail="Access token required")
