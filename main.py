@@ -5,9 +5,11 @@ from json import dumps
 from typing import Any
 
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import Response
+from pydantic import EmailStr, TypeAdapter, ValidationError
 from supabase import create_client
+from supabase_auth.errors import AuthApiError
 
 load_dotenv()
 
@@ -35,10 +37,56 @@ class PrettyJSONResponse(Response):
         ).encode("utf-8")
 
 
-app = FastAPI(default_response_class=PrettyJSONResponse, lifespan=lifespan)
-
-
 def init_supabase():
     url: str = os.environ.get("SUPABASE_URL")
     key: str = os.environ.get("SUPABASE_KEY")
     return create_client(url, key)
+
+
+supa = init_supabase()
+email_adapter = TypeAdapter(EmailStr)
+app = FastAPI(default_response_class=PrettyJSONResponse, lifespan=lifespan)
+
+
+@app.post("/auth/signup", status_code=201)
+async def sign_up(email: str = Body(...), password: str = Body(...)):
+    if not email or not email.strip():
+        raise HTTPException(status_code=400, detail="Bad Request - Email is required")
+
+    try:
+        email_adapter.validate_python(email)
+    except ValidationError:
+        raise HTTPException(status_code=400, detail="Bad Request - Invalid email")
+
+    if not password or not password.strip():
+        raise HTTPException(status_code=400, detail="Bad Request - Password is required")
+
+    try:
+        res = supa.auth.sign_up({"email": email, "password": password})
+    except AuthApiError as exc:
+        raise HTTPException(status_code=400, detail=exc.message)
+    return res.user
+
+
+@app.post("/auth/login")
+async def sign_in(email: str = Body(...), password: str = Body(...)):
+    if not email or not email.strip():
+        raise HTTPException(status_code=400, detail="Bad Request - Email is required")
+
+    try:
+        email_adapter.validate_python(email)
+    except ValidationError:
+        raise HTTPException(status_code=400, detail="Bad Request - Invalid email")
+
+    if not password or not password.strip():
+        raise HTTPException(status_code=400, detail="Bad Request - Password is required")
+
+    try:
+        res = supa.auth.sign_in_with_password({"email": email, "password": password})
+    except AuthApiError as exc:
+        raise HTTPException(status_code=401, detail=exc.message)
+
+    return {
+        "access_token": res.session.access_token,
+        "refresh_token": res.session.refresh_token,
+    }
