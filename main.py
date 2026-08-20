@@ -62,10 +62,10 @@ async def sign_up(email: str = Body(...), password: str = Body(...)):
         raise HTTPException(status_code=400, detail="Bad Request - Password is required")
 
     try:
-        res = supa.auth.sign_up({"email": email, "password": password})
+        response = supa.auth.sign_up({"email": email, "password": password})
     except AuthApiError as exc:
         raise HTTPException(status_code=400, detail=exc.message)
-    return res.user
+    return response.user
 
 
 @app.post("/auth/login")
@@ -82,13 +82,13 @@ async def sign_in(email: str = Body(...), password: str = Body(...)):
         raise HTTPException(status_code=400, detail="Bad Request - Password is required")
 
     try:
-        res = supa.auth.sign_in_with_password({"email": email, "password": password})
+        response = supa.auth.sign_in_with_password({"email": email, "password": password})
     except AuthApiError as exc:
         raise HTTPException(status_code=401, detail=exc.message)
 
     return {
-        "access_token": res.session.access_token,
-        "refresh_token": res.session.refresh_token,
+        "access_token": response.session.access_token,
+        "refresh_token": response.session.refresh_token,
     }
 
 
@@ -105,3 +105,14 @@ async def protected_profile(authorization: str | None = Header(None)):
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise HTTPException(status_code=401, detail="Access token required")
+
+    try:
+        response = supa.auth.get_user(token)
+    except AuthApiError:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+
+    return {
+        "user_id": response.user.id,
+        "email": response.user.email,
+        "created_at": response.user.created_at,
+    }
