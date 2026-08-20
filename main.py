@@ -7,6 +7,7 @@ from typing import Any
 from dotenv import load_dotenv
 from fastapi import Body, Depends, FastAPI, Header, HTTPException
 from fastapi.responses import Response
+from fastapi.security import HTTPBearer
 from pydantic import EmailStr, TypeAdapter, ValidationError
 from supabase import create_client
 from supabase_auth.errors import AuthApiError
@@ -46,6 +47,7 @@ def init_supabase():
 supa = init_supabase()
 email_adapter = TypeAdapter(EmailStr)
 app = FastAPI(default_response_class=PrettyJSONResponse, lifespan=lifespan)
+security = HTTPBearer()
 
 
 def get_current_user(authorization: str | None = Header(None)):
@@ -110,7 +112,7 @@ async def sign_in(email: str = Body(...), password: str = Body(...)):
     }
 
 
-@app.post("/auth/logout", status_code=204, dependencies=[Depends(get_current_user)])
+@app.post("/auth/logout", status_code=204, dependencies=[Depends(get_current_user), Depends(security)])
 async def sign_out():
     try:
         supa.auth.sign_out()
@@ -123,7 +125,7 @@ async def public_info():
     return {"message": "Welcome stranger! This info is public."}
 
 
-@app.get("/protected/profile")
+@app.get("/protected/profile", dependencies=[Depends(security)])
 async def protected_profile(user=Depends(get_current_user)):
     return {
         "user_id": user.id,
@@ -132,7 +134,7 @@ async def protected_profile(user=Depends(get_current_user)):
     }
 
 
-@app.get("/protected/dashboard")
+@app.get("/protected/dashboard", dependencies=[Depends(security)])
 async def protected_dashboard(user=Depends(get_current_user)):
     return {
         "message": "Welcome to your Dashboard",
