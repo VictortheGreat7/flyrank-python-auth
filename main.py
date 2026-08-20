@@ -5,7 +5,7 @@ from json import dumps
 from typing import Any
 
 from dotenv import load_dotenv
-from fastapi import Body, FastAPI, Header, HTTPException
+from fastapi import Body, Depends, FastAPI, Header, HTTPException
 from fastapi.responses import Response
 from pydantic import EmailStr, TypeAdapter, ValidationError
 from supabase import create_client
@@ -48,57 +48,7 @@ email_adapter = TypeAdapter(EmailStr)
 app = FastAPI(default_response_class=PrettyJSONResponse, lifespan=lifespan)
 
 
-@app.post("/auth/signup", status_code=201)
-async def sign_up(email: str = Body(...), password: str = Body(...)):
-    if not email or not email.strip():
-        raise HTTPException(status_code=400, detail="Bad Request - Email is required")
-
-    try:
-        email_adapter.validate_python(email)
-    except ValidationError:
-        raise HTTPException(status_code=400, detail="Bad Request - Invalid email")
-
-    if not password or not password.strip():
-        raise HTTPException(status_code=400, detail="Bad Request - Password is required")
-
-    try:
-        response = supa.auth.sign_up({"email": email, "password": password})
-    except AuthApiError as exc:
-        raise HTTPException(status_code=400, detail=exc.message)
-    return response.user
-
-
-@app.post("/auth/login")
-async def sign_in(email: str = Body(...), password: str = Body(...)):
-    if not email or not email.strip():
-        raise HTTPException(status_code=400, detail="Bad Request - Email is required")
-
-    try:
-        email_adapter.validate_python(email)
-    except ValidationError:
-        raise HTTPException(status_code=400, detail="Bad Request - Invalid email")
-
-    if not password or not password.strip():
-        raise HTTPException(status_code=400, detail="Bad Request - Password is required")
-
-    try:
-        response = supa.auth.sign_in_with_password({"email": email, "password": password})
-    except AuthApiError as exc:
-        raise HTTPException(status_code=401, detail=exc.message)
-
-    return {
-        "access_token": response.session.access_token,
-        "refresh_token": response.session.refresh_token,
-    }
-
-
-@app.get("/public/info")
-async def public_info():
-    return {"message": "Welcome stranger! This info is public."}
-
-
-@app.get("/protected/profile")
-async def protected_profile(authorization: str | None = Header(None)):
+def get_current_user(authorization: str | None = Header(None)):
     if not authorization:
         raise HTTPException(status_code=401, detail="Access token required")
 
@@ -111,8 +61,81 @@ async def protected_profile(authorization: str | None = Header(None)):
     except AuthApiError:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
+    return response.user
+
+
+@app.post("/auth/signup", status_code=201)
+async def sign_up(email: str = Body(...), password: str = Body(...)):
+    if not email or not email.strip():
+        raise HTTPException(status_code=400, detail="Email is required")
+
+    try:
+        email_adapter.validate_python(email)
+    except ValidationError:
+        raise HTTPException(status_code=400, detail="Invalid email")
+
+    if not password or not password.strip():
+        raise HTTPException(status_code=400, detail="Password is required")
+
+    try:
+        response = supa.auth.sign_up({"email": email, "password": password})
+    except AuthApiError as exc:
+        raise HTTPException(status_code=400, detail=exc.message)
+    return response.user
+
+
+@app.post("/auth/login")
+async def sign_in(email: str = Body(...), password: str = Body(...)):
+    if not email or not email.strip():
+        raise HTTPException(status_code=400, detail="Email is required")
+
+    try:
+        email_adapter.validate_python(email)
+    except ValidationError:
+        raise HTTPException(status_code=400, detail="Invalid email")
+
+    if not password or not password.strip():
+        raise HTTPException(status_code=400, detail="Password is required")
+
+    try:
+        response = supa.auth.sign_in_with_password(
+            {"email": email, "password": password}
+        )
+    except AuthApiError as exc:
+        raise HTTPException(status_code=401, detail=exc.message)
+
     return {
-        "user_id": response.user.id,
-        "email": response.user.email,
-        "created_at": response.user.created_at,
+        "access_token": response.session.access_token,
+        "refresh_token": response.session.refresh_token,
+    }
+
+
+@app.post("/auth/logout", status_code=204, dependencies=[Depends(get_current_user)])
+async def sign_out():
+    try:
+        supa.auth.sign_out()
+    except AuthApiError as exc:
+        raise HTTPException(status_code=401, detail=exc.message)
+
+
+@app.get("/public/info")
+async def public_info():
+    return {"message": "Welcome stranger! This info is public."}
+
+
+@app.get("/protected/profile")
+async def protected_profile(user=Depends(get_current_user)):
+    return {
+        "user_id": user.id,
+        "email": user.email,
+        "created_at": user.created_at,
+    }
+
+
+@app.get("/protected/dashboard")
+async def protected_dashboard(user=Depends(get_current_user)):
+    return {
+        "message": "Welcome to your Dashboard",
+        "user_id": user.id,
+        "email": user.email,
     }
