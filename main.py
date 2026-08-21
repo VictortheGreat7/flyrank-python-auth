@@ -136,6 +136,9 @@ async def protected_profile(user=Depends(get_current_user)):
 
 @app.get("/protected/dashboard", dependencies=[Depends(security)])
 async def protected_dashboard(user=Depends(get_current_user)):
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="I know you, but not everyone is allowed here")
+
     return {
         "message": "Welcome to your Dashboard",
         "user_id": user.id,
