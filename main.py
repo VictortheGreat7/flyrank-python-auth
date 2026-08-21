@@ -1,6 +1,7 @@
 import logging
 import os
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from json import dumps
 from typing import Any
 
@@ -10,7 +11,11 @@ from fastapi.responses import Response
 from fastapi.security import HTTPBearer
 from pydantic import EmailStr, TypeAdapter, ValidationError
 from supabase import create_client
-from supabase_auth.errors import AuthApiError
+from supabase_auth.errors import (
+    AuthApiError,
+    AuthInvalidJwtError,
+    AuthSessionMissingError,
+)
 
 load_dotenv()
 
@@ -59,15 +64,14 @@ def get_current_user(authorization: str | None = Header(None)):
         raise HTTPException(status_code=401, detail="Access token required")
 
     try:
-        response = supa.auth.get_user(token)
-    except AuthApiError:
+        claims = supa.auth.get_claims(token)
+    except AuthApiError, AuthInvalidJwtError:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
-    return response.user
+    return claims.get("claims")
 
 
-@app.post("/auth/signup", status_code=201)
-async def sign_up(email: str = Body(...), password: str = Body(...)):
+def validate_creds(email: str = Body(None), password: str = Body(None)):
     if not email or not email.strip():
         raise HTTPException(status_code=400, detail="Email is required")
 
@@ -79,29 +83,25 @@ async def sign_up(email: str = Body(...), password: str = Body(...)):
     if not password or not password.strip():
         raise HTTPException(status_code=400, detail="Password is required")
 
+    return {"email": email, "password": password}
+
+
+@app.post("/auth/signup", status_code=201)
+async def sign_up(creds: dict = Depends(validate_creds)):
     try:
-        response = supa.auth.sign_up({"email": email, "password": password})
+        response = supa.auth.sign_up(
+            {"email": creds["email"], "password": creds["password"]}
+        )
     except AuthApiError as exc:
         raise HTTPException(status_code=400, detail=exc.message)
     return response.user
 
 
 @app.post("/auth/login")
-async def sign_in(email: str = Body(...), password: str = Body(...)):
-    if not email or not email.strip():
-        raise HTTPException(status_code=400, detail="Email is required")
-
-    try:
-        email_adapter.validate_python(email)
-    except ValidationError:
-        raise HTTPException(status_code=400, detail="Invalid email")
-
-    if not password or not password.strip():
-        raise HTTPException(status_code=400, detail="Password is required")
-
+async def sign_in(creds: dict = Depends(validate_creds)):
     try:
         response = supa.auth.sign_in_with_password(
-            {"email": email, "password": password}
+            {"email": creds["email"], "password": creds["password"]}
         )
     except AuthApiError as exc:
         raise HTTPException(status_code=401, detail=exc.message)
@@ -112,7 +112,24 @@ async def sign_in(email: str = Body(...), password: str = Body(...)):
     }
 
 
-@app.post("/auth/logout", status_code=204, dependencies=[Depends(get_current_user), Depends(security)])
+@app.post("/auth/refresh")
+async def refresh_token(refresh_token: str = Body(None)):
+    try:
+        new = supa.auth.refresh_session(refresh_token)
+    except (AuthApiError, AuthSessionMissingError) as exc:
+        raise HTTPException(status_code=401, detail=exc.message)
+
+    return {
+        "access_token": new.session.access_token,
+        "refresh_token": new.session.refresh_token,
+    }
+
+
+@app.post(
+    "/auth/logout",
+    status_code=204,
+    dependencies=[Depends(get_current_user), Depends(security)],
+)
 async def sign_out():
     try:
         supa.auth.sign_out()
@@ -128,19 +145,21 @@ async def public_info():
 @app.get("/protected/profile", dependencies=[Depends(security)])
 async def protected_profile(user=Depends(get_current_user)):
     return {
-        "user_id": user.id,
-        "email": user.email,
-        "created_at": user.created_at,
+        "session_id": user.get("session_id"),
+        "email": user.get("email"),
+        "created_at": datetime.fromtimestamp(user.get("iat"), tz=UTC),
     }
 
 
 @app.get("/protected/dashboard", dependencies=[Depends(security)])
 async def protected_dashboard(user=Depends(get_current_user)):
-    if user.role != "admin":
-        raise HTTPException(status_code=403, detail="I know you, but not everyone is allowed here")
+    if user.get("role") != "admin":
+        raise HTTPException(
+            status_code=403, detail="I know you, but not everyone is allowed here"
+        )
 
     return {
         "message": "Welcome to your Dashboard",
-        "user_id": user.id,
-        "email": user.email,
+        "session_id": user.get("session_id"),
+        "email": user.get("email"),
     }
