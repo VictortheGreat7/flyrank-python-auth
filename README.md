@@ -72,3 +72,8 @@ The table below covers five core endpoints and whether authentication is require
 ## Swagger Screenshot
 
 ![Swagger UI](screenshots/swagger_ui.png)
+
+## Lessons
+
+- A JWT contains a header (with information on the signing algorithm), payload of claims (such as a user's email, the issuer, issuance date, expiry date, e.t.c), and a signature for verifying the JWT's authenticity and integrity.
+- Because the payload is only encoded, not encrypted, anyone who has the token can decode and read it, so you should never put passwords, API keys, or other sensitive secrets inside a JWT.
